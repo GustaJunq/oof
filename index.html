@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OUT OF FRAME</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=IBM+Plex+Mono:wght@400;500&family=Cormorant+Garamond:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- Visor fotográfico (só aparece com botão direito / C) -->
+  <div id="viewfinder" aria-hidden="true">
+    <div id="vf-frame">
+      <span class="corner tl"></span><span class="corner tr"></span>
+      <span class="corner bl"></span><span class="corner br"></span>
+      <span class="thirds"></span>
+      <span class="center-mark"></span>
+      <div class="vf-top"><span class="rec">●</span><span id="vf-counter">Nº 000</span></div>
+      <div class="vf-bottom">
+        <span id="vf-focal">35mm</span>
+        <span>ƒ/4</span>
+        <span>1/250</span>
+        <span id="vf-zoom">×1.0</span>
+        <span id="vf-range">◇ 22 m</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="flash"></div>
+  <div id="toast"></div>
+  <div id="hint">segure <kbd>botão direito</kbd> ou <kbd>C</kbd> para erguer a câmera · clique para fotografar</div>
+
+  <!-- Tela inicial / pausa -->
+  <section id="intro">
+    <div class="intro-frame">
+      <h1>OUT OF FRAME</h1>
+      <p class="tagline">o mundo só existe dentro do enquadramento</p>
+      <ul class="controls">
+        <li><kbd>W A S D</kbd> andar <span>·</span> <kbd>Shift</kbd> correr <span>·</span> <kbd>Espaço</kbd> pular</li>
+        <li><kbd>botão direito</kbd> / <kbd>C</kbd> erguer a câmera <span>·</span> <kbd>roda</kbd> zoom</li>
+        <li><kbd>clique</kbd> fotografar <span>·</span> <kbd>Tab</kbd> caderno de campo</li>
+      </ul>
+      <p id="intro-status">carregando…</p>
+      <p id="intro-action"></p>
+    </div>
+  </section>
+
+  <!-- Caderno de campo (Tab) -->
+  <section id="album" aria-hidden="true">
+    <div class="notebook">
+      <div class="page left">
+        <p class="label">caderno de campo</p>
+        <h2>Floresta sem<br>moldura</h2>
+        <p class="hand intro-note">Cinco coisas se escondem atrás dos gigantes. Só existe o que eu fotografo — então preciso chegar perto e olhar direito.</p>
+        <p class="tally"><span id="album-count">0 / 5</span><small id="album-photos">0 fotos tiradas</small></p>
+        <p class="hand footer" id="album-footer"></p>
+        <p class="close-hint"><kbd>Tab</kbd> fechar</p>
+      </div>
+      <div class="page right">
+        <ol id="album-entries"></ol>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
