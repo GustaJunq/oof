@@ -191,7 +191,12 @@ export async function createWorld(scene, { onProgress } = {}) {
   const colliders = [];     // círculos {x, z, r}
   const updaters = [];      // fn(dt, time)
 
-  const reg = (obj) => { obj.visible = false; revealables.push(obj); return obj; };
+  // Objetos que projetam sombra ficam sempre "visíveis" para o shadow map (o recorte acontece só no
+  // fragment shader da passada principal). Os demais só entram em cena após a 1ª foto que os intersecta.
+  const reg = (obj) => {
+    if (!obj.castShadow) { obj.visible = false; revealables.push(obj); }
+    return obj;
+  };
 
   // ── Luzes ──
   const hemi = new THREE.HemisphereLight(COLORS.hemiSky, COLORS.hemiGround, 1.05);
@@ -295,7 +300,7 @@ export async function createWorld(scene, { onProgress } = {}) {
     geo.setIndex(idx);
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
-    const terrain = new THREE.Mesh(geo, createToonMaterial({ color: '#ffffff', vertexColors: true }));
+    const terrain = new THREE.Mesh(geo, createToonMaterial({ color: '#ffffff', vertexColors: true, solidInterior: false }));
     makeRevealable(terrain, { outline: false, castShadow: false });
     terrain.name = 'terrain';
     scene.add(reg(terrain));
@@ -327,7 +332,7 @@ export async function createWorld(scene, { onProgress } = {}) {
     for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
     geo.computeBoundingSphere();
     const water = new THREE.Mesh(geo, createToonMaterial({
-      color: COLORS.water, variant: 'water', waterHighlight: COLORS.waterHi, side: THREE.DoubleSide,
+      color: COLORS.water, variant: 'water', waterHighlight: COLORS.waterHi, side: THREE.DoubleSide, solidInterior: false,
     }));
     makeRevealable(water, { outline: false, castShadow: false });
     water.raycast = () => {};

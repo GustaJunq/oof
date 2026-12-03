@@ -29,16 +29,22 @@ se materializa dentro do volume (frustum 4:3) de cada foto tirada.
    - Cada foto grava a matriz `projection * viewInverse` da câmera da foto (aspect 4:3, near 0.1, far `PHOTO_REVEAL_DEPTH`)
      em uma `DataTexture` float (linha = foto; texels 0–3 = colunas da matriz, texel 4 = tempo da foto).
    - Todo material visível do mundo passa por `onBeforeCompile` (helpers em `photoShader.js`) e descarta o fragmento se o
-     ponto não está dentro de NENHUM frustum. Isso vale também para: **outline** (casco BackSide), **depth material das
-     sombras** (`customDepthMaterial`) e **céu** (teste por direção, `w = 0`, sem profundidade).
+     ponto não está dentro de NENHUM frustum. Isso vale também para o **outline** (casco BackSide) e o **céu** (teste por
+     direção, `w = 0`, sem profundidade; abaixo do horizonte o céu é descartado → vazio).
+   - **Sombras NÃO são recortadas**: depth material padrão, sem `customDepthMaterial`. Todo objeto que projeta sombra
+     (sequoias, rochas, ruínas, segredos) fica sempre no shadow map, então a iluminação do chão é idêntica dentro e fora
+     do visor e não muda quando novas fotos são tiradas.
+   - **Interior maciço**: materiais de objetos usam `side: DoubleSide` (`shadowSide: BackSide`); no fragment shader,
+     `!gl_FrontFacing` pinta a face interna exposta pelo corte com a cor sólida do contorno (`OUTLINE_COLOR`, sem luz).
+     Superfícies abertas (terreno, água) usam `solidInterior: false`.
    - Use sempre `createToonMaterial`, `makeRevealable(mesh)` e `createOutlineMaterial` — nunca um material "cru" para
      objetos do mundo. Exceções sem recorte: plataforma inicial, vagalumes e o pilar de luz do altar.
    - O mesmo teste existe na CPU (`registry.containsPoint`) para colisão: o jogador só anda na plataforma ou em chão revelado
      (com tolerância de uma passada `REVEAL_STRIDE`). Troncos colidem mesmo invisíveis.
    - Ao passar de 64 fotos, remove-se a mais antiga que não contém o chão sob o jogador.
-   - Borda luminosa de cada foto: fade de 3 s no shader (`PHOTO_SEAM_DURATION`); desligada ao capturar miniaturas.
-   - Objetos nunca intersectados por uma foto ficam `visible = false` (`world.updateVisibility`) e não projetam sombra.
-     Sombras são estáticas: `shadowMap.autoUpdate = false` + `needsUpdate = true` após cada foto.
+   - Linhas da pirâmide de cada foto: fade completo em 1,5 s no shader (`PHOTO_SEAM_DURATION`); desligadas ao capturar miniaturas.
+   - Só objetos que não projetam sombra (terreno, água, grama) ficam `visible = false` até a 1ª foto que os intersecta
+     (`world.updateVisibility`). Sombras são estáticas: `shadowMap.autoUpdate = false`, renderizadas uma vez no início.
 3. **Estética Toon + pôr do sol quente.**
    - `MeshToonMaterial` com gradiente `DataTexture` de 3 tons e `NearestFilter` (`TOON_STEPS`), contorno escuro fino.
    - Paleta quente: terracota, dourado, âmbar, ocre, marrom-avermelhado, coral; céu laranja-dourado → coral → roxo escuro.

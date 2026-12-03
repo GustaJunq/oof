@@ -11,14 +11,15 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ───────────────────────── Constantes ─────────────────────────
 export const MAX_PHOTOS = 64;                 // frustums acumulados no shader
-export const PHOTO_SEAM_DURATION = 3.0;       // s — borda luminosa de cada foto some em 3 s
+export const PHOTO_SEAM_DURATION = 1.5;       // s — linhas da pirâmide de cada foto somem por completo em 1.5 s
 export const PHOTO_SEAM_WIDTH = 0.010;        // largura da borda em NDC da foto
 export const PHOTO_SEAM_INTENSITY = 2.6;
 export const SEAM_COLOR = '#ffe0a3';
 export const OUTLINE_COLOR = '#1c0d12';
 export const OUTLINE_THICKNESS = 0.0022;      // fração da profundidade em view-space (≈ espessura constante na tela)
 export const OUTLINE_MAX_DEPTH = 260.0;       // limita a espessura para objetos muito distantes
-export const TOON_STEPS = [62, 150, 255];     // 3 tons chapados (Blender "Shader to RGB")
+export const TOON_STEPS = [62, 150, 255];
+export const SKY_HORIZON_CUTOFF = -0.02;      // y da direção abaixo da qual o céu é descartado     // 3 tons chapados (Blender "Shader to RGB")
 
 // Paleta das sequoias (coloração procedural no shader)
 export const TREE_COLORS = {
@@ -214,6 +215,8 @@ export function getToonGradient() {
  * MeshToonMaterial com recorte por foto.
  * @param {object} opts
  *   color, variant: null | 'tree' | 'water', treeHeight (para 'tree'), reveal (default true),
+ *   solidInterior (default true): DoubleSide + face interna pintada com a cor sólida do contorno,
+ *   para objetos cortados pelo recorte parecerem maciços. Use false em superfícies abertas (terreno, água).
  *   vertexColors, side, emissive
  */
 export function createToonMaterial(opts = {}) {
@@ -223,12 +226,15 @@ export function createToonMaterial(opts = {}) {
     reveal = true,
     treeHeight = 1.0,
     waterHighlight = '#ffcf8a',
+    solidInterior = true,
     ...rest
   } = opts;
 
+  const interior = reveal && solidInterior;
   const mat = new THREE.MeshToonMaterial({
     color,
     gradientMap: getToonGradient(),
+    ...(interior ? { side: THREE.DoubleSide, shadowSide: THREE.BackSide } : {}),
     ...rest,
   });
 
@@ -244,7 +250,9 @@ export function createToonMaterial(opts = {}) {
     extraUniforms.uWaterHi = { value: new THREE.Color(waterHighlight) };
   }
 
-  const key = `reveal-toon-${variant || 'base'}`; // mesmo código GLSL → mesmo programa
+  if (interior) extraUniforms.uInteriorColor = { value: new THREE.Color(OUTLINE_COLOR) };
+
+  const key = `reveal-toon-${variant || 'base'}-${interior ? 'solid' : 'open'}`; // mesmo código GLSL → mesmo programa
   mat.customProgramCacheKey = () => key;
   mat.userData.extraUniforms = extraUniforms;
 
@@ -293,6 +301,21 @@ uniform vec3 uBarkDark, uBarkLight, uBarkStreak, uLeafOlive, uLeafOrange, uLeafA
   }`);
     }
 
+    if (interior) {
+      // Face interna exposta pelo corte: cor sólida do contorno, sem iluminação (só neblina).
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\nuniform vec3 uInteriorColor;`)
+        .replace(REVEAL_FRAGMENT_DISCARD, `${REVEAL_FRAGMENT_DISCARD}
+  if ( !gl_FrontFacing ) {
+    vec3 rvInterior = uInteriorColor;
+    #ifdef USE_FOG
+      rvInterior = mix( rvInterior, fogColor, smoothstep( fogNear, fogFar, vFogDepth ) );
+    #endif
+    gl_FragColor = linearToOutputTexel( vec4( rvInterior, 1.0 ) );
+    return;
+  }`);
+    }
+
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       `#include <emissivemap_fragment>\n  totalEmissiveRadiance += uSeamColor * rvState.y;`
@@ -324,16 +347,6 @@ export function createOutlineMaterial(thickness = OUTLINE_THICKNESS) {
   return mat;
 }
 
-/** Material de profundidade para sombras: só o volume revelado projeta sombra. */
-let _depthMaterial = null;
-export function getRevealDepthMaterial() {
-  if (_depthMaterial) return _depthMaterial;
-  _depthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-  _depthMaterial.customProgramCacheKey = () => 'reveal-depth';
-  _depthMaterial.onBeforeCompile = injectRevealCommon;
-  return _depthMaterial;
-}
-
 /** Geometria com normais suavizadas para o casco de contorno (evita rachaduras em faces chapadas). */
 const _outlineGeoCache = new WeakMap();
 export function getOutlineGeometry(geometry) {
@@ -347,13 +360,14 @@ export function getOutlineGeometry(geometry) {
 }
 
 /**
- * Prepara um Mesh/InstancedMesh revelável: sombra recortada + contorno opcional.
+ * Prepara um Mesh/InstancedMesh revelável: sombras + contorno opcional.
+ * As sombras usam o depth material padrão (SEM recorte): todo objeto projeta sombra o tempo
+ * todo, então a iluminação do chão revelado é idêntica dentro e fora do visor e não muda a cada foto.
  * Retorna o mesh de contorno (ou null).
  */
 export function makeRevealable(mesh, { outline = true, outlineThickness, castShadow = true, receiveShadow = true } = {}) {
   mesh.castShadow = castShadow;
   mesh.receiveShadow = receiveShadow;
-  mesh.customDepthMaterial = getRevealDepthMaterial();
   if (!outline) return null;
 
   const olGeo = getOutlineGeometry(mesh.geometry);
@@ -415,7 +429,8 @@ export function createSkyMaterial({ horizon, mid, upper, top, sunColor, sunDirec
         vec3 col = mix( uHorizon, uMid, smoothstep( 0.0, 0.16, t ) );
         col = mix( col, uUpper, smoothstep( 0.12, 0.42, t ) );
         col = mix( col, uTop, smoothstep( 0.38, 0.95, t ) );
-        col = mix( col, uHorizon * 0.55, smoothstep( 0.0, -0.2, t ) );
+        // Abaixo do horizonte não há céu: é o vazio (evita um "chão" falso e chapado fora do visor).
+        if ( h < ${f(SKY_HORIZON_CUTOFF)} ) discard;
         float sd = dot( d, uSunDir );
         col = mix( col, uSunColor, smoothstep( 0.9975, 0.9985, sd ) );          // disco do sol
         col += uSunColor * 0.35 * smoothstep( 0.93, 1.0, sd );                 // halo

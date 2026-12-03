@@ -236,8 +236,7 @@ function tryTakePhoto() {
   const vp = configurePhotoCamera();
   const groundUnderPlayer = new THREE.Vector3(player.pos.x, world.heightAt(player.pos.x, player.pos.z) + 0.1, player.pos.z);
   registry.add(vp, state.time, groundUnderPlayer);
-  world.updateVisibility(registry);
-  renderer.shadowMap.needsUpdate = true;
+  world.updateVisibility(registry); // sombras são estáticas: não dependem das fotos
 
   audio.shutter();
   state.flash = 1;
@@ -266,7 +265,6 @@ function tryTakePhoto() {
       s.thumbnail = thumb;
       state.found++;
       world.setSocketLit(world.secrets.indexOf(s));
-      renderer.shadowMap.needsUpdate = true;
     }
     audio.discovery();
     const s = newlyFound[newlyFound.length - 1];
