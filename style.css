@@ -54,8 +54,8 @@ kbd {
   height: var(--frame-h);
   outline: 1px solid rgba(255, 236, 205, 0.35);
   /* escurece tudo fora da moldura */
-  box-shadow: 0 0 0 200vmax rgba(6, 3, 8, 0.62);
-  transform: scale(calc(1.04 - var(--raise, 0) * 0.04));
+  /* sem escurecer fora da moldura: cor e luz idênticas dentro e fora do visor */
+  transform: scale(calc(1.04 - var(--raise, 0) * 0.04)) translateY(calc(var(--kick, 0) * 7px));
 }
 .corner { position: absolute; width: 26px; height: 26px; border: 0 solid var(--ink); }
 .corner.tl { top: -1px; left: -1px; border-top-width: 2px; border-left-width: 2px; }
@@ -236,3 +236,33 @@ kbd {
 .entry-text h3 { font-family: var(--serif); font-weight: 600; font-size: 22px; margin-bottom: 2px; }
 .entry:not(.found) .entry-text h3 { color: rgba(58, 36, 24, 0.5); }
 .entry .hand { font-size: 20px; }
+
+/* ───────────── Cutscene de abertura ───────────── */
+#blackout { position: fixed; inset: 0; background: var(--void); opacity: 0; pointer-events: none; }
+
+#subtitle {
+  position: fixed; left: 50%; bottom: 7vh;
+  width: min(880px, 86vw);
+  transform: translateX(-50%);
+  text-align: center;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: clamp(18px, 2vw, 25px);
+  line-height: 1.35;
+  color: var(--ink);
+  text-shadow: 0 1px 2px rgba(0,0,0,0.9), 0 0 14px rgba(0,0,0,0.7);
+  opacity: 0;
+  transition: opacity 0.45s;
+  pointer-events: none;
+}
+#subtitle.visible { opacity: 1; }
+
+#skip {
+  position: fixed; right: 28px; bottom: 26px;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+  font-size: 11px; letter-spacing: 0.08em; color: var(--ink-dim);
+  opacity: 0; transition: opacity 0.6s; pointer-events: none;
+}
+#skip.visible { opacity: 1; }
+#skip i { display: block; width: 120px; height: 1px; background: rgba(243,228,200,0.18); }
+#skip b { display: block; height: 100%; background: var(--ink); transform: scaleX(0); transform-origin: left; }

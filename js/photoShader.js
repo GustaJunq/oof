@@ -325,24 +325,95 @@ uniform vec3 uBarkDark, uBarkLight, uBarkStreak, uLeafOlive, uLeafOrange, uLeafA
   return mat;
 }
 
-/** Contorno escuro (casco invertido BackSide) que respeita o mesmo recorte. */
-export function createOutlineMaterial(thickness = OUTLINE_THICKNESS) {
+/**
+ * Contorno escuro (casco invertido BackSide). Com reveal = true respeita o recorte das fotos;
+ * com reveal = false (câmera e mão do jogador, cutscene) é sempre visível.
+ */
+export function createOutlineMaterial(thickness = OUTLINE_THICKNESS, { reveal = true, minDepth = 1.0 } = {}) {
   const mat = new THREE.MeshBasicMaterial({ color: OUTLINE_COLOR, side: THREE.BackSide });
   const uniforms = { uOutlineThickness: { value: thickness } };
-  mat.customProgramCacheKey = () => 'reveal-outline';
+  mat.customProgramCacheKey = () => `outline-${reveal ? 'reveal' : 'solid'}-${minDepth}`;
   mat.onBeforeCompile = (shader) => {
-    injectRevealCommon(shader);
+    if (reveal) injectRevealCommon(shader);
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nuniform float uOutlineThickness;`)
-      .replace(REVEAL_VERTEX_MAIN, `${REVEAL_VERTEX_MAIN}
+      .replace('#include <project_vertex>', `#include <project_vertex>
   vec3 olN = normal;
   #ifdef USE_INSTANCING
     olN = mat3( instanceMatrix ) * olN;
   #endif
   vec3 olViewN = normalize( normalMatrix * olN );
-  mvPosition.xyz += olViewN * uOutlineThickness * clamp( -mvPosition.z, 1.0, ${f(OUTLINE_MAX_DEPTH)} );
+  mvPosition.xyz += olViewN * uOutlineThickness * clamp( -mvPosition.z, ${f(minDepth)}, ${f(OUTLINE_MAX_DEPTH)} );
   gl_Position = projectionMatrix * mvPosition;`);
+  };
+  return mat;
+}
+
+// ───────────────────────── Objetos do jogador / cutscene (sem recorte) ─────────────────────────
+// Coordenadas abaixo são do espaço LOCAL dos modelos camera.glb / mao.glb (inspecionados):
+//  camera.glb: lente para +Z, topo +Y, largura em X (−1.0…0.96), eixo da lente em (x 0.05, y −0.13).
+//  mao.glb: antebraço para +X, dedos para −X; punho/pulseira em x ≈ −0.13…0.03, manga a partir de x ≈ 0.29.
+export const PROP_COLORS = {
+  camBody:   '#2a282d',   // preto fosco / chumbo
+  camTop:    '#3b383e',
+  camMetal:  '#c9954e',   // metal quente (latão)
+  camGlass:  '#1d1428',
+  skin:      '#d9946c',
+  leather:   '#6a3620',   // couro marrom (luva sem dedos / pulseira)
+  sleeve:    '#66702f',   // manga oliva
+  sleeveDark:'#4d5523',
+  wood:      '#5e3220',
+  woodDark:  '#3a1c10',
+};
+
+const PROP_GLSL = {
+  camera: /* glsl */`
+    vec3 p = vPropLocal;
+    float lr = length( p.xy - vec2( 0.05, -0.13 ) );
+    vec3 c = p.y > 0.30 ? uCamTop : uCamBody;
+    // couro texturizado (pontilhado) no corpo
+    c *= 0.92 + 0.08 * step( 0.5, fract( sin( dot( floor( p * 90.0 ), vec3( 12.9, 78.2, 37.7 ) ) ) * 43758.5 ) );
+    float metal = 0.0;
+    if ( p.y > 0.385 ) metal = 1.0;                  // seletores e botão do disparador
+    if ( abs( p.x ) > 0.86 ) metal = 1.0;            // alças da correia
+    if ( p.z > 0.05 && lr < 0.46 ) {                 // barril da lente com anéis
+      c = uCamBody;
+      metal = step( 0.62, fract( p.z * 8.5 ) );
+      if ( p.z > 0.36 && lr > 0.27 ) metal = 1.0;    // aro frontal
+      if ( p.z > 0.33 && lr < 0.25 ) { c = uCamGlass; metal = 0.0; }
+    }
+    diffuseColor.rgb = mix( c, uCamMetal, metal );`,
+  hand: /* glsl */`
+    vec3 p = vPropLocal;
+    vec3 c = uSkin;
+    if ( p.x > -0.55 && p.x < 0.03 ) c = uLeather;   // luva sem dedos + pulseira de couro
+    if ( p.x > 0.29 ) c = mix( uSleeve, uSleeveDark, step( 0.62, p.x ) );
+    diffuseColor.rgb = c;`,
+  wood: /* glsl */`
+    vec3 p = vPropLocal;
+    float plank = fract( p.z * 7.0 );
+    float grain = 0.5 + 0.5 * sin( p.x * 60.0 + sin( p.z * 40.0 ) * 2.0 + floor( p.z * 7.0 ) * 3.0 );
+    vec3 c = mix( uWood, uWoodDark, grain * 0.35 );
+    c = mix( c, uWoodDark, step( 0.96, plank ) );
+    diffuseColor.rgb = c;`,
+};
+
+/** MeshToonMaterial (3 tons) com coloração procedural por posição local — SEM recorte de foto. */
+export function createPropMaterial(kind, opts = {}) {
+  const mat = new THREE.MeshToonMaterial({ color: '#ffffff', gradientMap: getToonGradient(), ...opts });
+  const uniforms = {};
+  for (const [k, v] of Object.entries(PROP_COLORS)) uniforms['u' + k[0].toUpperCase() + k.slice(1)] = { value: new THREE.Color(v) };
+  mat.customProgramCacheKey = () => `prop-${kind}`;
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    const decl = Object.keys(uniforms).map((u) => `uniform vec3 ${u};`).join('\n');
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vPropLocal;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvPropLocal = position;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vPropLocal;\n${decl}`)
+      .replace('vec4 diffuseColor = vec4( diffuse, opacity );', `vec4 diffuseColor = vec4( diffuse, opacity );\n{${PROP_GLSL[kind]}\n}`);
   };
   return mat;
 }

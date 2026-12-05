@@ -10,7 +10,8 @@ npx serve .
 
 | Controle | Ação |
 |---|---|
-| clique na tela | entrar (pointer lock) |
+| clique na tela | começar (cutscene) / entrar (pointer lock) |
+| segurar `Espaço` ou `Esc` | pular a cutscene |
 | `W A S D` / `Shift` / `Espaço` | andar / correr / pular |
 | segurar `botão direito` ou `C` | erguer o visor 4:3 |
 | roda do mouse | zoom (com o visor erguido) |

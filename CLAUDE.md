@@ -17,6 +17,8 @@ se materializa dentro do volume (frustum 4:3) de cada foto tirada.
 | `js/photoShader.js` | `PhotoRegistry`, DataTexture dos frustums, materiais Toon/outline/depth/céu com recorte |
 | `js/world.js` | terreno, riacho, luz do pôr do sol, sequoias (`models/sequoia.glb`), vegetação, ruínas, 5 segredos, altar, vagalumes |
 | `js/audio.js` | Web Audio procedural: obturador, passos, brisa, acordes |
+| `js/viewmodel.js` | câmera + mão em 1ª pessoa (`camera.glb`/`mao.glb`): cena sobreposta, poses descanso/mira, bobbing, recuo |
+| `js/intro.js` | cutscene de abertura (`introScene`) sincronizada com `audio/intro.mp3` (narração + SFX já mixados) |
 
 - **Constantes no topo de cada arquivo** (movimento, alcance de foto, FOV, cores). Nada de números mágicos espalhados.
 - `window.OOF` expõe estado para testes automatizados (Playwright); não usar na lógica do jogo.
@@ -60,6 +62,22 @@ se materializa dentro do volume (frustum 4:3) de cada foto tirada.
 - Perfil: raízes alargadas até r ≈ 0.48 na base; tronco r ≈ 0.15 entre 10 % e 37 % da altura; copa de ~38 % ao topo (r até 0.57).
 - Tronco/copa não são separados: a coloração é procedural no shader (variante `'tree'`), pela altura local normalizada,
   raio a partir do eixo e normal. Colisão = círculo de raio `0.27 × escala`.
+
+## `models/camera.glb` e `models/mao.glb` (inspecionados)
+- Ambos: malha única, sem normais/UV/material, pivô no centro, eixo maior em X (~1.97 unidades).
+- Câmera: lente para +Z, topo +Y, eixo da lente em (x 0.05, y −0.13). No rig: escala 0.07 (~14 cm), `rotation.y = π` (lente para −Z).
+- Mão (direita): antebraço para +X, dedos para −X curvando para +Z; luva/pulseira em x ≈ −0.55…0.03, manga oliva a partir de x ≈ 0.29.
+  Pegada: escala 0.14, `HAND_OFFSET`/`HAND_ROTATION` em `viewmodel.js` (polegar atrás, dedos por baixo/frente do lado direito).
+- Materiais: `createPropMaterial('camera'|'hand'|'wood')` — Toon 3 tons, cor procedural por posição local, **sem recorte**;
+  contorno com `createOutlineMaterial(t, { reveal: false })`.
+
+## Viewmodel e cutscene
+- Viewmodel renderizado depois da cena principal com `clearDepth()` (nunca entra nas paredes; FOV próprio, não sofre zoom).
+  Pose = `lerp(descanso, mira, smoothstep(vfAmount))`; `VIEWFINDER_RAISE_TIME = 0.22 s`; some em `vfAmount ≥ 0.97` e a moldura 4:3 assume.
+- A moldura do visor **não escurece** o entorno: cor e luz idênticas dentro e fora do visor.
+- Cutscene: o relógio é `audio.currentTime` (fallback: soma de `dt`). Tempos de cenas/legendas/flash na tabela `T`/`SUBTITLES`
+  no topo de `intro.js`. Pular: segurar Espaço/Esc (`SKIP_HOLD_TIME`); perder o pointer lock na cutscene também pula.
+- A cutscene usa `PointLight` com sombra: marca `shadowMap.needsUpdate` por frame; ao entrar no jogo, re-renderiza o shadow map do mundo.
 
 ## Jogo
 - Segredos: alvo dentro da moldura, ≤ 22 m (≤ 32 m com zoom, FOV ≤ 40°) e linha de visão livre (raycast contra
