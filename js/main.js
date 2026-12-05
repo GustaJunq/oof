@@ -1,10 +1,13 @@
 // main.js — cena, controles (pointer lock), física/colisão, visor fotográfico,
-// descoberta de segredos, álbum e loop principal com delta time.
+// descoberta de segredos, álbum, cutscene de abertura e loop principal com delta time.
 
 import * as THREE from 'three';
 import { PhotoRegistry, photoUniforms } from './photoShader.js';
 import { createWorld, COLORS, PLATFORM, WORLD_BOUNDS } from './world.js';
 import { GameAudio } from './audio.js';
+import { ViewModel, loadPropGeometries } from './viewmodel.js';
+import { IntroCutscene } from './intro.js';
+import { TouchControls, IS_TOUCH, TOUCH_LOOK_SENSITIVITY } from './touch.js';
 
 // ───────────────────────── Constantes ─────────────────────────
 // Movimento
@@ -32,7 +35,7 @@ const MAX_VIEWFINDER_FOV = 66;
 const ZOOM_WHEEL_RATE = 0.0011;
 const ZOOMED_FOV_THRESHOLD = 40;  // abaixo disso conta como "com zoom"
 const FOV_SMOOTHING = 10;         // 1/s
-const VIEWFINDER_RAISE_TIME = 0.18;
+const VIEWFINDER_RAISE_TIME = 0.22;  // s — câmera sobe do canto até o rosto
 const FRAME_ASPECT = 4 / 3;
 const FRAME_SCREEN_FILL = 0.8;    // fração da tela ocupada pela moldura
 const CAMERA_FAR = 2000;
@@ -49,11 +52,26 @@ const THUMB_QUALITY = 0.75;
 const TOAST_DURATION = 4.5;       // s
 const VOID_HINT_DELAY = 0.7;      // s empurrando o vazio até a dica aparecer
 const VOID_HINT_COOLDOWN = 14;    // s
+const SHUTTER_KICK_PITCH = 0.012; // rad — recuo do disparo na visão
+const SHUTTER_KICK_DECAY = 9;     // 1/s
+
+// Transição da cutscene → jogo
+const INTRO_FLASH_HOLD = 0.35;    // s de branco total
+const INTRO_FLASH_FADE = 1.8;     // s até o branco baixar
+const SKIP_FLASH_FADE = 0.7;      // s
+const AMBIENCE_DELAY = 1.6;       // s de silêncio súbito após o flash
+const HINT_DELAY = 2.0;           // s após o fim das legendas
+
+// Celular / tablet
+const MAX_PIXEL_RATIO = IS_TOUCH ? 1.5 : 2;
+const SHADOW_MAP_SIZE = IS_TOUCH ? 2048 : 4096;
+const ALBUM_TAP_GUARD = 0.4;      // s — ignora o "click" do mesmo toque que abriu o caderno
+const TOUCH_ZOOM_RATE = 1.4;      // velocidade do zoom pelos botões −/+ (1/s, exponencial)
 
 // ───────────────────────── Renderer / cena ─────────────────────────
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setClearColor(COLORS.void);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -110,9 +128,18 @@ const state = {
   completed: false,
   voidPush: 0,
   lastVoidHint: -999,
+  albumOpenedAt: 0,
+  phase: 'menu',        // 'menu' → 'intro' → 'game'
+  kick: 0,
+  flashHold: 0,
+  flashFade: FLASH_DURATION,
+  ambienceTimer: -1,
+  hintTimer: -1,
 };
 
 let world = null;
+let viewModel = null;
+let intro = null;
 
 // ───────────────────────── Layout da moldura 4:3 ─────────────────────────
 function layoutFrame() {
@@ -125,10 +152,15 @@ function layoutFrame() {
   document.documentElement.style.setProperty('--frame-h', `${h}px`);
 }
 
+function isPortrait() { return window.innerHeight > window.innerWidth; }
+
 function onResize() {
+  if (IS_TOUCH) onOrientation();
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  viewModel?.resize();
+  intro?.resize();
   layoutFrame();
 }
 window.addEventListener('resize', onResize);
@@ -136,19 +168,53 @@ layoutFrame();
 
 // ───────────────────────── Entrada ─────────────────────────
 function requestLock() {
+  if (!world || !intro) return;
   audio.init();
-  if (!world) return;
-  canvas.requestPointerLock?.();
+  if (IS_TOUCH) {
+    enterTouchPlay();
+  } else {
+    canvas.requestPointerLock?.();
+  }
+  if (state.phase === 'menu') startIntro();
 }
+
+// ── Toque: sem pointer lock; tela cheia + orientação deitada obrigatória ──
+let touch = null;
+function enterTouchPlay() {
+  const el = document.documentElement;
+  const lock = () => screen.orientation?.lock?.('landscape').catch(() => {});
+  if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).then(lock).catch(lock);
+  else lock();
+  if (isPortrait()) return; // o aviso "gire o aparelho" fica na frente
+  state.locked = true;
+  ui.intro.classList.add('hidden');
+}
+
+/** Em retrato o jogo pausa (aviso de girar); ao deitar a tela, retoma. */
+function onOrientation() {
+  const portrait = isPortrait();
+  document.body.classList.toggle('portrait', portrait);
+  if (state.phase === 'menu') return;
+  if (portrait) {
+    if (state.locked) { state.locked = false; touch?.reset(); keys.clear(); }
+    intro?.pause();
+  } else if (!state.albumOpen) {
+    state.locked = true;
+    ui.intro.classList.add('hidden');
+    intro?.resume();
+  }
+}
+document.addEventListener('fullscreenchange', () => { if (IS_TOUCH) onOrientation(); });
 ui.intro.addEventListener('click', requestLock);
 canvas.addEventListener('click', () => { if (!state.locked) requestLock(); });
 
 document.addEventListener('pointerlockchange', () => {
+  if (IS_TOUCH) return;
   state.locked = document.pointerLockElement === canvas;
   if (state.locked) {
-    state.started = true;
     ui.intro.classList.add('hidden');
   } else {
+    if (state.phase === 'intro') intro.skip(); // Esc durante a cutscene = pular
     keys.clear();
     state.rightHeld = false;
     if (!state.albumOpen) {
@@ -160,7 +226,8 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 document.addEventListener('mousemove', (e) => {
-  if (!state.locked || state.albumOpen) return;
+  if (!state.locked || state.albumOpen || state.phase !== 'game') return;
+  viewModel.addLook(e.movementX, e.movementY);
   // Sensibilidade menor com zoom (proporcional ao FOV).
   const k = MOUSE_SENSITIVITY * (camera.fov / BASE_FOV);
   player.yaw -= e.movementX * k;
@@ -171,7 +238,7 @@ document.addEventListener('mousemove', (e) => {
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 document.addEventListener('mousedown', (e) => {
-  if (!state.locked || state.albumOpen) return;
+  if (IS_TOUCH || !state.locked || state.albumOpen || state.phase !== 'game') return;
   if (e.button === 2) state.rightHeld = true;
   if (e.button === 0) tryTakePhoto();
 });
@@ -180,12 +247,23 @@ document.addEventListener('mouseup', (e) => {
 });
 
 document.addEventListener('wheel', (e) => {
-  if (!state.locked || state.vfAmount < 0.5) return;
+  if (!state.locked || state.vfAmount < 0.5 || state.phase !== 'game') return;
   state.zoomFov = THREE.MathUtils.clamp(state.zoomFov * Math.exp(e.deltaY * ZOOM_WHEEL_RATE), MIN_FOV, MAX_VIEWFINDER_FOV);
   if (state.time - state.lastZoomTick > 0.06) { audio.zoomTick(); state.lastZoomTick = state.time; }
 }, { passive: true });
 
+// Cutscene no toque: segurar o dedo em qualquer lugar pula.
+document.addEventListener('touchstart', () => { if (state.phase === 'intro' && !isPortrait()) intro.setSkipHeld(true); }, { passive: true });
+document.addEventListener('touchend', (e) => { if (e.touches.length === 0) intro?.setSkipHeld(false); }, { passive: true });
+
+const SKIP_KEYS = ['Space', 'Escape'];
 document.addEventListener('keydown', (e) => {
+  if (state.phase === 'intro') {
+    // Cutscene: só segurar Espaço/Esc (pular).
+    if (SKIP_KEYS.includes(e.code)) { e.preventDefault(); intro.setSkipHeld(true); }
+    if (e.code === 'Tab') e.preventDefault();
+    return;
+  }
   if (e.code === 'Tab') {
     e.preventDefault();
     if (state.started) toggleAlbum();
@@ -194,12 +272,19 @@ document.addEventListener('keydown', (e) => {
   if (!state.locked) return;
   if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
   keys.add(e.code);
+  if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat && !state.albumOpen) {
+    e.preventDefault();
+    tryTakePhoto(); // mesmo obturador do clique esquerdo (exige o visor erguido)
+  }
   if (e.code === 'Space' && player.onGround && !state.albumOpen) {
     player.vel.y = JUMP_SPEED;
     player.onGround = false;
   }
 });
-document.addEventListener('keyup', (e) => keys.delete(e.code));
+document.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+  if (SKIP_KEYS.includes(e.code)) intro?.setSkipHeld(false);
+});
 window.addEventListener('blur', () => { keys.clear(); state.rightHeld = false; });
 
 // ───────────────────────── Foto ─────────────────────────
@@ -239,7 +324,11 @@ function tryTakePhoto() {
   world.updateVisibility(registry); // sombras são estáticas: não dependem das fotos
 
   audio.shutter();
+  viewModel.kick();
+  state.kick = 1;
   state.flash = 1;
+  state.flashHold = 0;
+  state.flashFade = FLASH_DURATION;
   ui.hint.classList.add('hidden');
   updateCounter();
 
@@ -320,11 +409,12 @@ function toggleAlbum() {
   state.albumOpen = !state.albumOpen;
   ui.album.classList.toggle('open', state.albumOpen);
   if (state.albumOpen) {
+    state.albumOpenedAt = state.time;
     renderAlbum();
     keys.clear();
     state.rightHeld = false;
     ui.intro.classList.add('hidden');
-  } else if (!state.locked) {
+  } else if (!state.locked && !IS_TOUCH) {
     ui.intro.classList.remove('hidden');
   }
 }
@@ -407,13 +497,14 @@ function updatePlayer(dt) {
     if (keys.has('KeyA') || keys.has('ArrowLeft')) fx -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) fx += 1;
   }
+  if (canMove && touch) { fx += touch.move.x; fz += touch.move.y; }
   const len = Math.hypot(fx, fz);
-  if (len > 0) { fx /= len; fz /= len; }
+  if (len > 1) { fx /= len; fz /= len; }
   const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
   const wx = fx * cos + fz * sin;
   const wz = -fx * sin + fz * cos;
   let speed = WALK_SPEED;
-  if (keys.has('ShiftLeft') || keys.has('ShiftRight')) speed *= SPRINT_MULTIPLIER;
+  if (keys.has('ShiftLeft') || keys.has('ShiftRight') || (canMove && touch?.move.sprint)) speed *= SPRINT_MULTIPLIER;
   speed *= THREE.MathUtils.lerp(1, VIEWFINDER_SPEED_MULT, state.vfAmount);
 
   const accel = player.onGround ? GROUND_ACCEL : AIR_ACCEL;
@@ -471,7 +562,7 @@ function updatePlayer(dt) {
 function updateCamera(dt) {
   const bob = Math.sin(player.bobPhase * 2) * HEAD_BOB * (1 - state.vfAmount) * (player.onGround ? 1 : 0);
   camera.position.set(player.pos.x, player.pos.y + EYE_HEIGHT + bob, player.pos.z);
-  camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+  camera.rotation.set(player.pitch + state.kick * state.kick * SHUTTER_KICK_PITCH, player.yaw, 0, 'YXZ');
 
   const targetFov = THREE.MathUtils.lerp(BASE_FOV, state.zoomFov, state.vfAmount);
   const f = camera.fov + (targetFov - camera.fov) * (1 - Math.exp(-FOV_SMOOTHING * dt));
@@ -482,8 +573,24 @@ function updateCamera(dt) {
   camera.updateMatrixWorld();
 }
 
+/** Olhar e zoom pelo toque (delta time no zoom; o olhar é deslocamento do dedo). */
+function updateTouch(dt) {
+  if (!touch || !state.locked || state.albumOpen) { touch?.consumeLook(); return; }
+  const d = touch.consumeLook();
+  if (d.x || d.y) {
+    viewModel.addLook(d.x, d.y);
+    const k = TOUCH_LOOK_SENSITIVITY * (camera.fov / BASE_FOV);
+    player.yaw -= d.x * k;
+    player.pitch = THREE.MathUtils.clamp(player.pitch - d.y * k, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
+  }
+  if (touch.zoomDir && state.vfAmount > 0.5) {
+    state.zoomFov = THREE.MathUtils.clamp(state.zoomFov * Math.exp(touch.zoomDir * TOUCH_ZOOM_RATE * dt), MIN_FOV, MAX_VIEWFINDER_FOV);
+    if (state.time - state.lastZoomTick > 0.08) { audio.zoomTick(); state.lastZoomTick = state.time; }
+  }
+}
+
 function updateViewfinder(dt) {
-  const want = state.locked && !state.albumOpen && (state.rightHeld || keys.has('KeyC'));
+  const want = state.locked && !state.albumOpen && (state.rightHeld || keys.has('KeyC') || !!touch?.visor);
   const step = dt / VIEWFINDER_RAISE_TIME;
   state.vfAmount = THREE.MathUtils.clamp(state.vfAmount + (want ? step : -step), 0, 1);
   if (want !== state.vfWasUp) {
@@ -493,6 +600,7 @@ function updateViewfinder(dt) {
   }
   ui.viewfinder.style.opacity = String(state.vfAmount);
   ui.viewfinder.style.setProperty('--raise', String(state.vfAmount));
+  ui.viewfinder.style.setProperty('--kick', String(state.kick * state.kick));
 
   if (state.vfAmount > 0) {
     const zoom = VIEWFINDER_FOV / camera.fov;
@@ -508,9 +616,21 @@ function updateViewfinder(dt) {
 
 function updateEffects(dt) {
   state.shutterCooldown = Math.max(0, state.shutterCooldown - dt);
-  if (state.flash > 0) {
-    state.flash = Math.max(0, state.flash - dt / FLASH_DURATION);
+  state.kick = Math.max(0, state.kick - SHUTTER_KICK_DECAY * dt * Math.max(state.kick, 0.3));
+  if (state.flashHold > 0) {
+    state.flashHold -= dt;
+    ui.flash.style.opacity = '1';
+  } else if (state.flash > 0) {
+    state.flash = Math.max(0, state.flash - dt / state.flashFade);
     ui.flash.style.opacity = String(state.flash * state.flash);
+  }
+  if (state.ambienceTimer > 0) {
+    state.ambienceTimer -= dt;
+    if (state.ambienceTimer <= 0) audio.startAmbience();
+  }
+  if (state.hintTimer > 0) {
+    state.hintTimer -= dt;
+    if (state.hintTimer <= 0 && state.photosTaken === 0) ui.hint.classList.remove('hidden');
   }
   if (state.toastTime > 0) {
     state.toastTime -= dt;
@@ -526,22 +646,99 @@ function frame() {
   state.time += dt;
   registry.tick(state.time);
 
-  if (world) {
+  // Cutscene: continua rodando (legenda final) mesmo depois do flash, quando o jogo já começou.
+  const introRendering = intro?.active ? intro.update(dt) : false;
+  if (introRendering && state.phase === 'intro') {
+    intro.render(renderer);
+    return;
+  }
+
+  if (world && state.phase === 'game') {
+    updateTouch(dt);
     updateViewfinder(dt);
     updatePlayer(dt);
     updateCamera(dt);
     updateEffects(dt);
     world.update(dt, state.time, camera);
     audio.update(dt, Math.min(1, registry.count / 12));
+    const hSpeed = Math.hypot(player.vel.x, player.vel.z);
+    viewModel.update(dt, {
+      aim: state.vfAmount,
+      speed01: Math.min(1, hSpeed / WALK_SPEED),
+      bobPhase: player.bobPhase,
+      onGround: player.onGround,
+      time: state.time,
+      show: !state.albumOpen,
+    });
   }
   renderer.render(scene, camera);
+  if (state.phase === 'game') viewModel.render(renderer);
+}
+
+// ───────────────────────── Cutscene → jogo ─────────────────────────
+function startIntro() {
+  state.phase = 'intro';
+  ui.hint.classList.add('hidden');
+  intro.start();
+}
+
+/** Chamado no flash da cutscene (ou ao pular): o jogador já está na plataforma no escuro. */
+function startGame({ skipped }) {
+  state.phase = 'game';
+  state.started = true;
+  document.body.classList.add('playing');
+  touch?.setVisor(false);
+  player.pos.set(PLATFORM.x, PLATFORM.top, PLATFORM.z);
+  player.vel.set(0, 0, 0);
+  player.yaw = 0;
+  player.pitch = -0.04;
+  state.vfAmount = 0;
+  state.vfWasUp = false;
+  keys.clear();
+  renderer.setClearColor(COLORS.void);
+  renderer.shadowMap.needsUpdate = true; // a cutscene usou o shadow map
+  world.fadeInFireflies();
+  state.flash = 1;
+  state.flashHold = skipped ? 0 : INTRO_FLASH_HOLD;
+  state.flashFade = skipped ? SKIP_FLASH_FADE : INTRO_FLASH_FADE;
+  ui.flash.style.opacity = '1';
+  state.ambienceTimer = skipped ? 0.2 : AMBIENCE_DELAY; // silêncio súbito, depois a brisa
+}
+
+function onIntroEnd() {
+  state.hintTimer = HINT_DELAY;
 }
 
 // ───────────────────────── Início ─────────────────────────
 (async function init() {
   updateCounter();
   try {
-    world = await createWorld(scene, { onProgress: (t) => { ui.introStatus.textContent = t; } });
+    const [w, geos] = await Promise.all([
+      createWorld(scene, { onProgress: (t) => { ui.introStatus.textContent = t; }, shadowMapSize: SHADOW_MAP_SIZE }),
+      loadPropGeometries(),
+    ]);
+    world = w;
+    if (IS_TOUCH) {
+      document.body.classList.add('touch');
+      touch = new TouchControls($('touch-ui'), {
+        onShutter: () => { if (!state.albumOpen) tryTakePhoto(); },
+        onJump: () => {
+          if (state.locked && player.onGround && !state.albumOpen) { player.vel.y = JUMP_SPEED; player.onGround = false; }
+        },
+        onAlbum: () => { if (state.started) toggleAlbum(); },
+      });
+      ui.album.addEventListener('click', () => { if (state.albumOpen && state.time - state.albumOpenedAt > ALBUM_TAP_GUARD) toggleAlbum(); });
+      document.querySelector('.close-hint').textContent = 'toque para fechar';
+      ui.hint.innerHTML = 'toque em <kbd>visor</kbd> para erguer a câmera · <kbd>●</kbd> para fotografar';
+      onOrientation();
+    }
+    viewModel = new ViewModel(geos);
+    intro = new IntroCutscene({
+      geos,
+      ui: { subtitle: $('subtitle'), blackout: $('blackout'), viewfinder: ui.viewfinder, flash: ui.flash, skip: $('skip'), skipBar: $('skip-bar') },
+      onFlash: startGame,
+      onEnd: onIntroEnd,
+    });
   } catch (err) {
     console.error(err);
     ui.introStatus.textContent = 'erro ao carregar o mundo — veja o console';
@@ -549,12 +746,14 @@ function frame() {
   }
   // Compila shaders e sombras antes de entrar.
   renderer.compile(scene, camera);
+  renderer.compile(intro.scene, intro.camera);
+  renderer.compile(viewModel.scene, viewModel.camera);
   renderer.shadowMap.needsUpdate = true;
   ui.introStatus.textContent = '';
-  ui.introAction.textContent = 'clique para entrar';
+  ui.introAction.textContent = IS_TOUCH ? 'toque para começar' : 'clique para começar';
   ui.intro.classList.add('ready');
   renderer.setAnimationLoop(frame);
 
   // Gancho de depuração para testes automatizados (não interfere no jogo).
-  window.OOF = { THREE, scene, camera, player, state, world, registry, takePhoto: tryTakePhoto, configurePhotoCamera, renderer };
+  window.OOF = { THREE, scene, camera, player, state, world, registry, takePhoto: tryTakePhoto, configurePhotoCamera, renderer, viewModel, intro, startIntro, get touch() { return touch; } };
 })();

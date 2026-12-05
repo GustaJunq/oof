@@ -2,7 +2,10 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="screen-orientation" content="landscape">
   <title>OUT OF FRAME</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -19,6 +22,7 @@
 </head>
 <body>
   <canvas id="game"></canvas>
+  <div id="blackout"></div>
 
   <!-- Visor fotográfico (só aparece com botão direito / C) -->
   <div id="viewfinder" aria-hidden="true">
@@ -39,8 +43,28 @@
   </div>
 
   <div id="flash"></div>
+  <p id="subtitle"></p>
+  <div id="skip"><span class="skip-desktop">segure <kbd>Espaço</kbd> para pular</span><span class="skip-touch">segure o dedo na tela para pular</span><i><b id="skip-bar"></b></i></div>
+
+  <!-- Controles de toque (só em celular/tablet, durante o jogo) -->
+  <div id="touch-ui">
+    <div id="t-stick"><div id="t-knob"></div></div>
+    <button id="t-album" class="t-btn">caderno</button>
+    <button id="t-visor" class="t-btn">visor</button>
+    <button id="t-zoom-in" class="t-btn t-small">+</button>
+    <button id="t-zoom-out" class="t-btn t-small">−</button>
+    <button id="t-shutter" aria-label="fotografar"><span></span></button>
+    <button id="t-jump" class="t-btn">pular</button>
+  </div>
+
+  <!-- Celular em pé: aviso obrigatório para deitar a tela -->
+  <section id="rotate">
+    <div class="rotate-frame"><span class="rotate-phone"></span></div>
+    <p>gire o aparelho</p>
+    <small>OUT OF FRAME só existe na horizontal</small>
+  </section>
   <div id="toast"></div>
-  <div id="hint">segure <kbd>botão direito</kbd> ou <kbd>C</kbd> para erguer a câmera · clique para fotografar</div>
+  <div id="hint">segure <kbd>botão direito</kbd> ou <kbd>C</kbd> para erguer a câmera · clique ou <kbd>Enter</kbd> para fotografar</div>
 
   <!-- Tela inicial / pausa -->
   <section id="intro">
@@ -50,7 +74,7 @@
       <ul class="controls">
         <li><kbd>W A S D</kbd> andar <span>·</span> <kbd>Shift</kbd> correr <span>·</span> <kbd>Espaço</kbd> pular</li>
         <li><kbd>botão direito</kbd> / <kbd>C</kbd> erguer a câmera <span>·</span> <kbd>roda</kbd> zoom</li>
-        <li><kbd>clique</kbd> fotografar <span>·</span> <kbd>Tab</kbd> caderno de campo</li>
+        <li><kbd>clique</kbd> / <kbd>Enter</kbd> fotografar <span>·</span> <kbd>Tab</kbd> caderno de campo</li>
       </ul>
       <p id="intro-status">carregando…</p>
       <p id="intro-action"></p>

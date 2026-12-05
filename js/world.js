@@ -68,6 +68,7 @@ export const COLORS = {
 };
 
 export const FIREFLY_SIZE = 26;
+export const FIREFLY_FADE_TIME = 3.5; // s — vagalumes surgindo após o flash da abertura
 export const PILLAR_FADE_TIME = 3.5; // s
 
 // ───────────────────────── Ruído determinístico ─────────────────────────
@@ -182,7 +183,7 @@ export const SECRETS = [
 ];
 
 // ───────────────────────── Construção do mundo ─────────────────────────
-export async function createWorld(scene, { onProgress } = {}) {
+export async function createWorld(scene, { onProgress, shadowMapSize = 4096 } = {}) {
   const rng = mulberry32(1337);
   const rand = (a, b) => a + (b - a) * rng();
 
@@ -207,7 +208,7 @@ export async function createWorld(scene, { onProgress } = {}) {
   sun.position.copy(mapCenter).addScaledVector(SUN_DIRECTION, 420);
   sun.target.position.copy(mapCenter);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   const sc = sun.shadow.camera;
   sc.left = -270; sc.right = 270; sc.top = 270; sc.bottom = -270;
   sc.near = 10; sc.far = 900;
@@ -770,6 +771,14 @@ export async function createWorld(scene, { onProgress } = {}) {
   });
 
   // ── Vagalumes (sempre visíveis no vazio, guiam a curiosidade) ──
+  const fireflyFade = { value: 1 };
+  let fireflyFading = false;
+  function fadeInFireflies() { fireflyFade.value = 0; fireflyFading = true; }
+  updaters.push((dt) => {
+    if (!fireflyFading) return;
+    fireflyFade.value = Math.min(1, fireflyFade.value + dt / FIREFLY_FADE_TIME);
+    if (fireflyFade.value >= 1) fireflyFading = false;
+  });
   {
     const clusters = [];
     for (const s of secrets) {
@@ -799,7 +808,7 @@ export async function createWorld(scene, { onProgress } = {}) {
     geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { uTime: photoUniforms.uTime, uColor: { value: new THREE.Color(COLORS.firefly) }, uSize: { value: FIREFLY_SIZE }, uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) } },
+      uniforms: { uTime: photoUniforms.uTime, uFade: fireflyFade, uColor: { value: new THREE.Color(COLORS.firefly) }, uSize: { value: FIREFLY_SIZE }, uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) } },
       vertexShader: `
         attribute float aPhase; uniform float uTime, uSize, uPixelRatio; varying float vBlink;
         void main(){
@@ -811,10 +820,10 @@ export async function createWorld(scene, { onProgress } = {}) {
           gl_PointSize = clamp( uSize * uPixelRatio / -mv.z, 1.5 * uPixelRatio, 10.0 * uPixelRatio );
         }`,
       fragmentShader: `
-        uniform vec3 uColor; varying float vBlink;
+        uniform vec3 uColor; uniform float uFade; varying float vBlink;
         void main(){
           float d = length( gl_PointCoord - 0.5 );
-          float a = smoothstep( 0.5, 0.0, d ) * ( 0.15 + 0.85 * vBlink );
+          float a = smoothstep( 0.5, 0.0, d ) * ( 0.15 + 0.85 * vBlink ) * uFade;
           gl_FragColor = vec4( uColor * a, a );
         }`,
     });
@@ -862,7 +871,7 @@ export async function createWorld(scene, { onProgress } = {}) {
   return {
     scene, sun, sky, trees, secrets, occluders, colliders, revealables,
     heightAt, groundAt, isOnPlatform, waterSurfaceAt, updateVisibility,
-    setSocketLit, lightAltar, update,
+    setSocketLit, lightAltar, update, fadeInFireflies,
     get pillarAmount() { return pillarAmount; },
   };
 }

@@ -55,10 +55,15 @@ export class GameAudio {
     const d = this.noiseBuffer.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
 
-    this._startBreeze();
   }
 
   get ready() { return !!this.ctx; }
+
+  /** Começa a brisa ambiente (depois do silêncio súbito da abertura). */
+  startAmbience() {
+    if (!this.ctx || this.breezeGain) return;
+    this._startBreeze();
+  }
 
   _noise(loop = false) {
     const src = this.ctx.createBufferSource();
@@ -101,7 +106,7 @@ export class GameAudio {
 
   /** Abertura do vento conforme o quanto do mundo já existe (0..1). */
   setWorldPresence(amount) {
-    if (!this.ctx) return;
+    if (!this.ctx || !this.breezeFilter) return;
     const t = this.ctx.currentTime;
     this.breezeFilter.Q.setTargetAtTime(0.7 + amount * 0.8, t, 2);
   }
