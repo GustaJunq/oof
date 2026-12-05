@@ -232,6 +232,19 @@ export class IntroCutscene {
     this.ui.skip.classList.add('visible');
   }
 
+  /** Pausa/retoma (celular em retrato). */
+  pause() {
+    if (!this.active || this.paused) return;
+    this.paused = true;
+    this.audio.pause();
+  }
+
+  resume() {
+    if (!this.active || !this.paused) return;
+    this.paused = false;
+    if (!this.skipping) this.audio.play().catch(() => {});
+  }
+
   /** Mantém Espaço/Esc pressionado para pular. */
   setSkipHeld(held) { this.skipKey = held; }
 
@@ -276,6 +289,7 @@ export class IntroCutscene {
       return false;
     }
 
+    if (this.paused) return !this.flashed;
     // Relógio: o áudio manda; sem áudio (bloqueado/erro), relógio próprio com dt.
     if (this.audioOk && !this.audio.paused && this.audio.currentTime > 0) this.t = this.audio.currentTime;
     else this.t += dt;

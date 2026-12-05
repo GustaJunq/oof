@@ -18,5 +18,7 @@ npx serve .
 | `botão esquerdo` ou `Enter` | fotografar |
 | `Tab` | caderno de campo |
 
+No celular: deite a tela. Joystick à esquerda, arraste à direita para olhar, botões `visor`, ● (disparar), −/+ (zoom), `pular` e `caderno`.
+
 Encontre e fotografe os 5 segredos para acender o altar no alto da colina.
 Regras técnicas do projeto: veja [`CLAUDE.md`](CLAUDE.md).

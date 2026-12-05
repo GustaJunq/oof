@@ -7,6 +7,7 @@ import { createWorld, COLORS, PLATFORM, WORLD_BOUNDS } from './world.js';
 import { GameAudio } from './audio.js';
 import { ViewModel, loadPropGeometries } from './viewmodel.js';
 import { IntroCutscene } from './intro.js';
+import { TouchControls, IS_TOUCH, TOUCH_LOOK_SENSITIVITY } from './touch.js';
 
 // ───────────────────────── Constantes ─────────────────────────
 // Movimento
@@ -61,10 +62,16 @@ const SKIP_FLASH_FADE = 0.7;      // s
 const AMBIENCE_DELAY = 1.6;       // s de silêncio súbito após o flash
 const HINT_DELAY = 2.0;           // s após o fim das legendas
 
+// Celular / tablet
+const MAX_PIXEL_RATIO = IS_TOUCH ? 1.5 : 2;
+const SHADOW_MAP_SIZE = IS_TOUCH ? 2048 : 4096;
+const ALBUM_TAP_GUARD = 0.4;      // s — ignora o "click" do mesmo toque que abriu o caderno
+const TOUCH_ZOOM_RATE = 1.4;      // velocidade do zoom pelos botões −/+ (1/s, exponencial)
+
 // ───────────────────────── Renderer / cena ─────────────────────────
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setClearColor(COLORS.void);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -121,6 +128,7 @@ const state = {
   completed: false,
   voidPush: 0,
   lastVoidHint: -999,
+  albumOpenedAt: 0,
   phase: 'menu',        // 'menu' → 'intro' → 'game'
   kick: 0,
   flashHold: 0,
@@ -144,7 +152,10 @@ function layoutFrame() {
   document.documentElement.style.setProperty('--frame-h', `${h}px`);
 }
 
+function isPortrait() { return window.innerHeight > window.innerWidth; }
+
 function onResize() {
+  if (IS_TOUCH) onOrientation();
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -159,13 +170,46 @@ layoutFrame();
 function requestLock() {
   if (!world || !intro) return;
   audio.init();
-  canvas.requestPointerLock?.();
+  if (IS_TOUCH) {
+    enterTouchPlay();
+  } else {
+    canvas.requestPointerLock?.();
+  }
   if (state.phase === 'menu') startIntro();
 }
+
+// ── Toque: sem pointer lock; tela cheia + orientação deitada obrigatória ──
+let touch = null;
+function enterTouchPlay() {
+  const el = document.documentElement;
+  const lock = () => screen.orientation?.lock?.('landscape').catch(() => {});
+  if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).then(lock).catch(lock);
+  else lock();
+  if (isPortrait()) return; // o aviso "gire o aparelho" fica na frente
+  state.locked = true;
+  ui.intro.classList.add('hidden');
+}
+
+/** Em retrato o jogo pausa (aviso de girar); ao deitar a tela, retoma. */
+function onOrientation() {
+  const portrait = isPortrait();
+  document.body.classList.toggle('portrait', portrait);
+  if (state.phase === 'menu') return;
+  if (portrait) {
+    if (state.locked) { state.locked = false; touch?.reset(); keys.clear(); }
+    intro?.pause();
+  } else if (!state.albumOpen) {
+    state.locked = true;
+    ui.intro.classList.add('hidden');
+    intro?.resume();
+  }
+}
+document.addEventListener('fullscreenchange', () => { if (IS_TOUCH) onOrientation(); });
 ui.intro.addEventListener('click', requestLock);
 canvas.addEventListener('click', () => { if (!state.locked) requestLock(); });
 
 document.addEventListener('pointerlockchange', () => {
+  if (IS_TOUCH) return;
   state.locked = document.pointerLockElement === canvas;
   if (state.locked) {
     ui.intro.classList.add('hidden');
@@ -194,7 +238,7 @@ document.addEventListener('mousemove', (e) => {
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 document.addEventListener('mousedown', (e) => {
-  if (!state.locked || state.albumOpen || state.phase !== 'game') return;
+  if (IS_TOUCH || !state.locked || state.albumOpen || state.phase !== 'game') return;
   if (e.button === 2) state.rightHeld = true;
   if (e.button === 0) tryTakePhoto();
 });
@@ -207,6 +251,10 @@ document.addEventListener('wheel', (e) => {
   state.zoomFov = THREE.MathUtils.clamp(state.zoomFov * Math.exp(e.deltaY * ZOOM_WHEEL_RATE), MIN_FOV, MAX_VIEWFINDER_FOV);
   if (state.time - state.lastZoomTick > 0.06) { audio.zoomTick(); state.lastZoomTick = state.time; }
 }, { passive: true });
+
+// Cutscene no toque: segurar o dedo em qualquer lugar pula.
+document.addEventListener('touchstart', () => { if (state.phase === 'intro' && !isPortrait()) intro.setSkipHeld(true); }, { passive: true });
+document.addEventListener('touchend', (e) => { if (e.touches.length === 0) intro?.setSkipHeld(false); }, { passive: true });
 
 const SKIP_KEYS = ['Space', 'Escape'];
 document.addEventListener('keydown', (e) => {
@@ -361,11 +409,12 @@ function toggleAlbum() {
   state.albumOpen = !state.albumOpen;
   ui.album.classList.toggle('open', state.albumOpen);
   if (state.albumOpen) {
+    state.albumOpenedAt = state.time;
     renderAlbum();
     keys.clear();
     state.rightHeld = false;
     ui.intro.classList.add('hidden');
-  } else if (!state.locked) {
+  } else if (!state.locked && !IS_TOUCH) {
     ui.intro.classList.remove('hidden');
   }
 }
@@ -448,13 +497,14 @@ function updatePlayer(dt) {
     if (keys.has('KeyA') || keys.has('ArrowLeft')) fx -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) fx += 1;
   }
+  if (canMove && touch) { fx += touch.move.x; fz += touch.move.y; }
   const len = Math.hypot(fx, fz);
-  if (len > 0) { fx /= len; fz /= len; }
+  if (len > 1) { fx /= len; fz /= len; }
   const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
   const wx = fx * cos + fz * sin;
   const wz = -fx * sin + fz * cos;
   let speed = WALK_SPEED;
-  if (keys.has('ShiftLeft') || keys.has('ShiftRight')) speed *= SPRINT_MULTIPLIER;
+  if (keys.has('ShiftLeft') || keys.has('ShiftRight') || (canMove && touch?.move.sprint)) speed *= SPRINT_MULTIPLIER;
   speed *= THREE.MathUtils.lerp(1, VIEWFINDER_SPEED_MULT, state.vfAmount);
 
   const accel = player.onGround ? GROUND_ACCEL : AIR_ACCEL;
@@ -523,8 +573,24 @@ function updateCamera(dt) {
   camera.updateMatrixWorld();
 }
 
+/** Olhar e zoom pelo toque (delta time no zoom; o olhar é deslocamento do dedo). */
+function updateTouch(dt) {
+  if (!touch || !state.locked || state.albumOpen) { touch?.consumeLook(); return; }
+  const d = touch.consumeLook();
+  if (d.x || d.y) {
+    viewModel.addLook(d.x, d.y);
+    const k = TOUCH_LOOK_SENSITIVITY * (camera.fov / BASE_FOV);
+    player.yaw -= d.x * k;
+    player.pitch = THREE.MathUtils.clamp(player.pitch - d.y * k, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
+  }
+  if (touch.zoomDir && state.vfAmount > 0.5) {
+    state.zoomFov = THREE.MathUtils.clamp(state.zoomFov * Math.exp(touch.zoomDir * TOUCH_ZOOM_RATE * dt), MIN_FOV, MAX_VIEWFINDER_FOV);
+    if (state.time - state.lastZoomTick > 0.08) { audio.zoomTick(); state.lastZoomTick = state.time; }
+  }
+}
+
 function updateViewfinder(dt) {
-  const want = state.locked && !state.albumOpen && (state.rightHeld || keys.has('KeyC'));
+  const want = state.locked && !state.albumOpen && (state.rightHeld || keys.has('KeyC') || !!touch?.visor);
   const step = dt / VIEWFINDER_RAISE_TIME;
   state.vfAmount = THREE.MathUtils.clamp(state.vfAmount + (want ? step : -step), 0, 1);
   if (want !== state.vfWasUp) {
@@ -588,6 +654,7 @@ function frame() {
   }
 
   if (world && state.phase === 'game') {
+    updateTouch(dt);
     updateViewfinder(dt);
     updatePlayer(dt);
     updateCamera(dt);
@@ -619,6 +686,8 @@ function startIntro() {
 function startGame({ skipped }) {
   state.phase = 'game';
   state.started = true;
+  document.body.classList.add('playing');
+  touch?.setVisor(false);
   player.pos.set(PLATFORM.x, PLATFORM.top, PLATFORM.z);
   player.vel.set(0, 0, 0);
   player.yaw = 0;
@@ -645,10 +714,24 @@ function onIntroEnd() {
   updateCounter();
   try {
     const [w, geos] = await Promise.all([
-      createWorld(scene, { onProgress: (t) => { ui.introStatus.textContent = t; } }),
+      createWorld(scene, { onProgress: (t) => { ui.introStatus.textContent = t; }, shadowMapSize: SHADOW_MAP_SIZE }),
       loadPropGeometries(),
     ]);
     world = w;
+    if (IS_TOUCH) {
+      document.body.classList.add('touch');
+      touch = new TouchControls($('touch-ui'), {
+        onShutter: () => { if (!state.albumOpen) tryTakePhoto(); },
+        onJump: () => {
+          if (state.locked && player.onGround && !state.albumOpen) { player.vel.y = JUMP_SPEED; player.onGround = false; }
+        },
+        onAlbum: () => { if (state.started) toggleAlbum(); },
+      });
+      ui.album.addEventListener('click', () => { if (state.albumOpen && state.time - state.albumOpenedAt > ALBUM_TAP_GUARD) toggleAlbum(); });
+      document.querySelector('.close-hint').textContent = 'toque para fechar';
+      ui.hint.innerHTML = 'toque em <kbd>visor</kbd> para erguer a câmera · <kbd>●</kbd> para fotografar';
+      onOrientation();
+    }
     viewModel = new ViewModel(geos);
     intro = new IntroCutscene({
       geos,
@@ -667,10 +750,10 @@ function onIntroEnd() {
   renderer.compile(viewModel.scene, viewModel.camera);
   renderer.shadowMap.needsUpdate = true;
   ui.introStatus.textContent = '';
-  ui.introAction.textContent = 'clique para começar';
+  ui.introAction.textContent = IS_TOUCH ? 'toque para começar' : 'clique para começar';
   ui.intro.classList.add('ready');
   renderer.setAnimationLoop(frame);
 
   // Gancho de depuração para testes automatizados (não interfere no jogo).
-  window.OOF = { THREE, scene, camera, player, state, world, registry, takePhoto: tryTakePhoto, configurePhotoCamera, renderer, viewModel, intro, startIntro };
+  window.OOF = { THREE, scene, camera, player, state, world, registry, takePhoto: tryTakePhoto, configurePhotoCamera, renderer, viewModel, intro, startIntro, get touch() { return touch; } };
 })();

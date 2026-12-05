@@ -18,6 +18,7 @@ se materializa dentro do volume (frustum 4:3) de cada foto tirada.
 | `js/world.js` | terreno, riacho, luz do pôr do sol, sequoias (`models/sequoia.glb`), vegetação, ruínas, 5 segredos, altar, vagalumes |
 | `js/audio.js` | Web Audio procedural: obturador, passos, brisa, acordes |
 | `js/viewmodel.js` | câmera + mão em 1ª pessoa (`camera.glb`/`mao.glb`): cena sobreposta, poses descanso/mira, bobbing, recuo |
+| `js/touch.js` | celular/tablet: joystick dinâmico (esquerda), arrastar para olhar (direita), botões visor/disparo/zoom/pular/caderno |
 | `js/intro.js` | cutscene de abertura (`introScene`) sincronizada com `audio/intro.mp3` (narração + SFX já mixados) |
 
 - **Constantes no topo de cada arquivo** (movimento, alcance de foto, FOV, cores). Nada de números mágicos espalhados.
@@ -78,6 +79,12 @@ se materializa dentro do volume (frustum 4:3) de cada foto tirada.
 - Cutscene: o relógio é `audio.currentTime` (fallback: soma de `dt`). Tempos de cenas/legendas/flash na tabela `T`/`SUBTITLES`
   no topo de `intro.js`. Pular: segurar Espaço/Esc (`SKIP_HOLD_TIME`); perder o pointer lock na cutscene também pula.
 - A cutscene usa `PointLight` com sombra: marca `shadowMap.needsUpdate` por frame; ao entrar no jogo, re-renderiza o shadow map do mundo.
+
+## Celular (tela deitada obrigatória)
+- `IS_TOUCH` (`pointer: coarse`) ativa `body.touch`: sem pointer lock; ao tocar em começar pede tela cheia + `screen.orientation.lock('landscape')`.
+- Em retrato aparece `#rotate` (“gire o aparelho”), a entrada é suspensa e a cutscene pausa (`intro.pause()/resume()`).
+- Visor no toque é alternado (botão `visor`), zoom por botões −/+ com `dt`; cutscene pula segurando o dedo na tela.
+- Desempenho: pixel ratio ≤ 1.5 e shadow map 2048 no toque.
 
 ## Jogo
 - Segredos: alvo dentro da moldura, ≤ 22 m (≤ 32 m com zoom, FOV ≤ 40°) e linha de visão livre (raycast contra

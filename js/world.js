@@ -183,7 +183,7 @@ export const SECRETS = [
 ];
 
 // ───────────────────────── Construção do mundo ─────────────────────────
-export async function createWorld(scene, { onProgress } = {}) {
+export async function createWorld(scene, { onProgress, shadowMapSize = 4096 } = {}) {
   const rng = mulberry32(1337);
   const rand = (a, b) => a + (b - a) * rng();
 
@@ -208,7 +208,7 @@ export async function createWorld(scene, { onProgress } = {}) {
   sun.position.copy(mapCenter).addScaledVector(SUN_DIRECTION, 420);
   sun.target.position.copy(mapCenter);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   const sc = sun.shadow.camera;
   sc.left = -270; sc.right = 270; sc.top = 270; sc.bottom = -270;
   sc.near = 10; sc.far = 900;
