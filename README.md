@@ -14,7 +14,7 @@ npx serve .
 | `W A S D` / `Shift` / `Espaço` | andar / correr / pular |
 | segurar `botão direito` ou `C` | erguer o visor 4:3 |
 | roda do mouse | zoom (com o visor erguido) |
-| `botão esquerdo` | fotografar |
+| `botão esquerdo` ou `Enter` | fotografar |
 | `Tab` | caderno de campo |
 
 Encontre e fotografe os 5 segredos para acender o altar no alto da colina.

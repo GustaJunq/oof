@@ -194,6 +194,10 @@ document.addEventListener('keydown', (e) => {
   if (!state.locked) return;
   if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
   keys.add(e.code);
+  if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat && !state.albumOpen) {
+    e.preventDefault();
+    tryTakePhoto(); // mesmo obturador do clique esquerdo (exige o visor erguido)
+  }
   if (e.code === 'Space' && player.onGround && !state.albumOpen) {
     player.vel.y = JUMP_SPEED;
     player.onGround = false;
